@@ -57,6 +57,7 @@ Mark Zartler - mzartler@annosoft.com
 #include "phone_estimate.h"
 #include "sapi_util.h"
 #include "format.h"
+#include <sstream>
 
 ///////////////////////////////////////////////////////////////////////////////
 /// constants
@@ -122,6 +123,7 @@ void sapi_lipsync::close()
     {
         /// allocated by COM object
         CoTaskMemFree(m_pWaveFmt);
+        m_pWaveFmt = nullptr;
     }
 }
 
@@ -470,13 +472,30 @@ sapi_textbased_lipsync::lipsync(const std::wstring& strAudioFile, const std::wst
         // prepare text for text based lipsync. Tokenize out formatting, punctuation
         std::wstring strIn = preprocess_text(strText);
         // create the phrase inside the rule
-        hr = m_grammar->AddWordTransition(hLipsyncRule, NULL, strIn.c_str(), 
-            L" ", SPWT_LEXICAL, 1, NULL);
-
-        if (hr != S_OK)
+        std::vector<std::wstring> words;
         {
-            m_err = L"Failed to create lipsync rule for specified text transcription";
-            throw (hr);
+            std::wistringstream ss(strIn);
+            std::wstring w;
+            while (ss >> w) words.push_back(w);
+        }
+        for (size_t i = 0; i < words.size(); i++)
+        {
+            std::wstring suffix;
+            for (size_t j = i; j < words.size(); j++)
+            {
+                if (!suffix.empty()) suffix += L" ";
+                suffix += words[j];
+            }
+            // several transitions out of the same state are alternatives, so a phrase
+            // may begin at any word of the script.
+            hr = m_grammar->AddWordTransition(hLipsyncRule, NULL, suffix.c_str(),
+                L" ", SPWT_LEXICAL, 1, NULL);
+
+            if (hr != S_OK)
+            {
+                m_err = L"Failed to create lipsync rule for specified text transcription";
+                throw (hr);
+            }
         }
 		
 		// finalize the grammar
@@ -559,11 +578,11 @@ void sapi_textbased_lipsync::callback()
 			std::cerr << "hypothesis: " << wstring_2_string(strPrintText) << std::endl;
 			// if the new results are longer than existing results in orthographic form
 			// we accept the results and process the phonemes. Otherwise, we skip it
-            if ((wcslen(pSapiText) > this->m_strResults.size()))
+            if (wcslen(pSapiText) > m_phraseLen[msStart])
             {
-                m_strResults = pSapiText;
-				// clear the old results. This hypothesis trumps it
-                this->m_results.clear();
+                m_phraseLen[msStart] = wcslen(pSapiText);
+				// new best for this phrase start; other anchors are unaffected
+				std::vector<alignment_result> phraseResults;
 			    
 			    // extract the phrase object
 			    pRecoResult->GetPhrase(&pSpPhrase);
@@ -597,12 +616,27 @@ void sapi_textbased_lipsync::callback()
                         // start time of the ortheme
 					    al.m_msStart= msStart + bytes_to_milli(p->ulAudioStreamOffset);
 					    // end time of the ortheme
-					    al.m_msEnd = bytes_to_milli(p->ulAudioSizeBytes);
-                        al.m_msEnd += al.m_msStart;
+					    al.m_msEnd = al.m_msStart + bytes_to_milli(p->ulAudioSizeBytes);
 						// add it to the results
-                        m_results.push_back(al);
+                        phraseResults.push_back(al);
 						
 						p++;
+					}
+				}
+				m_phraseResults[msStart] = phraseResults;
+
+				// rebuild the overall result from the best result of each phrase, in time order
+				m_results.clear();
+				long lastEnd = -1;
+				for (auto &kv : m_phraseResults)
+				{
+					for (auto &a : kv.second)
+					{
+						if (a.m_msStart >= lastEnd)
+						{
+							m_results.push_back(a);
+                        	lastEnd = a.m_msEnd;
+						}
 				    }
 			    }
             }
