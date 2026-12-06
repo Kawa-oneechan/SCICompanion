@@ -50,6 +50,8 @@ Mark Zartler - mzartler@annosoft.com
 #ifndef _H_SAPI_LIPSYNC
 #define _H_SAPI_LIPSYNC
 
+#include <map>
+
 // forwards 
 class phoneme_estimator;
 
@@ -175,7 +177,7 @@ public:
 	 **/
     long bytes_to_milli(DWORD dwBytes)
     {
-        return (UINT)((dwBytes * 1000 )/ m_pWaveFmt->nAvgBytesPerSec); 
+        return (long)(((ULONGLONG)dwBytes * 1000) / m_pWaveFmt->nAvgBytesPerSec);
     }
 
 protected:
@@ -193,7 +195,7 @@ protected:
 
 
     /// wave format of the audio we are processing
-    WAVEFORMATEX				*m_pWaveFmt;
+    WAVEFORMATEX				*m_pWaveFmt = nullptr;
 
 	/**@brief the phoneme estimator used to heuristically 
 	   spread phoneme timings across the word. Can be NULL. <P>
@@ -218,7 +220,7 @@ protected:
 
 
     /// subclasses will set this when the lipsync is done.
-    bool                          m_bDone;
+    bool                          m_bDone = false;
 
 };
 
@@ -284,6 +286,10 @@ protected:
 	/// input text. needed for printing anno file
 	std::wstring				  m_strInputText;
 
+	/// best result per phrase start
+ 	std::map<long, std::vector<alignment_result>> m_phraseResults;
+
+	std::map<long, size_t> m_phraseLen;
 };
 
 /** @brief this class implements lipsync without a transcription
